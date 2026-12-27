@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="./icon-512.png" />
   <title>ระบบจัดตารางเวรโรงพยาบาล (Hospital Shift Scheduler v5)</title>
   <!-- Tailwind CSS (Local Offline) -->
-  <script src="./tailwind.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
   <!-- Google Fonts: Sarabun & Prompt -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1319,15 +1319,6 @@
         if (raw) {
           const parsed = JSON.parse(raw);
           state.employees = Array.isArray(parsed.employees)
-            ? parsed.employees.filter(e => e && e.id && e.name)
-            : JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-          const validEmpIds = new Set(state.employees.map(e => e.id));
-          state.monthlyEmployees = (parsed.monthlyEmployees && typeof parsed.monthlyEmployees === 'object' && !Array.isArray(parsed.monthlyEmployees))
-            ? parsed.monthlyEmployees
-            : {};
-          state.employeeGroups = sanitizeEmployeeGroups(parsed.employeeGroups, validEmpIds);
-          state.codes = (Array.isArray(parsed.codes) && parsed.codes.length ? parsed.codes : JSON.parse(JSON.stringify(DEFAULT_CODES))).map(c => normalizeCode(c, false));
-          state.employees = Array.isArray(parsed.employees)
             ? parsed.employees
                 .filter(e => isPlainObj(e) && e.id && String(e.name ?? '').trim())
                 .map(e => ({
@@ -1505,7 +1496,7 @@
       renderAll();
       const [uy, um] = last.key.split('-').map(Number);
       const mText = (uy && um) ? ` (${THAI_MONTHS[um - 1]} ${uy + 543})` : '';
-      showToast('ย้อนกลับรายการล่าสุดแล้ว');
+      showToast(`ย้อนกลับรายการล่าสุดแล้ว${mText}`);
     }
 
     function clearUndoStack() {
@@ -3106,7 +3097,7 @@
 
           document.getElementById('imp-filename').textContent = `ไฟล์: ${file.name}`;
           document.getElementById('imp-summary').innerHTML = `
-            <div>• พนักงาน: <strong>${parsed.employees.length} คน</strong> | กลุ่มรายชื่อ: <strong>${cleanedGroups.length} กลุ่ม</strong> | โค้ดเวร: <strong>${parsed.codes.length} โค้ด</strong></div>
+            <div>• พนักงาน: <strong>${cleanedEmployees.length} คน</strong> | กลุ่มรายชื่อ: <strong>${cleanedGroups.length} กลุ่ม</strong> | โค้ดเวร: <strong>${cleanedCodes.length} โค้ด</strong></div>
             <div>• เดือนที่พบ: <strong>${monthsFound.length ? monthsFound.join(', ') : 'ไม่มี'}</strong> | วันหยุด: <strong>${holCount} วัน</strong></div>
             <div>• ข้อมูลก่อนแลกเวร: <strong>${hasBeforeData ? 'มีข้อมูล' : 'ไม่มี'}</strong> | รูปแบบ Manual: <strong>${cleanedManual.length} ชุด</strong></div>
           `;
@@ -3190,15 +3181,9 @@
       if (mKeys.length) {
         const [y, m] = mKeys[0].split('-').map(Number);
         if (Number.isInteger(y) && Number.isInteger(m) && m >= 1 && m <= 12) {
-          const ySel = document.getElementById('select-year');
-          if (ySel && !Array.from(ySel.options).some(opt => Number(opt.value) === y)) {
-            const opt = document.createElement('option');
-            opt.value = y;
-            opt.textContent = `พ.ศ. ${y + 543}`;
-            ySel.appendChild(opt);
-          }
+          ensureYearOption(y);
           state.year = y; state.month = m - 1;
-          if (ySel) ySel.value = state.year;
+          document.getElementById('select-year').value = state.year;
           document.getElementById('select-month').value = state.month;
         }
       }
