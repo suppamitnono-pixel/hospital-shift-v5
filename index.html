@@ -73,6 +73,9 @@
       touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
     }
+    body.touch-drag-active .paint-cell {
+      touch-action: none;
+    }
     .custom-scroll {
       -webkit-overflow-scrolling: touch;
     }
@@ -237,6 +240,10 @@
       <div class="bg-white rounded-2xl border border-slate-300 px-3.5 py-2.5 shadow-sm flex flex-wrap items-center justify-between gap-2 no-print">
         <div id="regular-palette" class="flex flex-wrap items-center gap-1.5"></div>
         <div class="flex items-center gap-1.5 ml-auto">
+          <button onclick="toggleTouchDragMode()" id="btn-touch-drag-reg" title="เปิดเพื่อใช้นิ้ว/Apple Pencil ลากแต้มเวรต่อเนื่องบน iPad"
+            class="px-2.5 py-1.5 rounded-lg border text-[11px] font-display font-semibold transition">
+            👆 ลากแต้ม: ปิด
+          </button>
           <div class="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-300 text-[11px]">
             <button onclick="setClickMode('regular','replace')" id="reg-mode-replace" class="px-2 py-1 rounded-md font-display font-semibold transition">แทนที่</button>
             <button onclick="setClickMode('regular','append')" id="reg-mode-append" class="px-2 py-1 rounded-md font-display font-semibold transition">ซ้อนโค้ด</button>
@@ -262,6 +269,10 @@
       <div class="bg-white rounded-2xl border border-slate-300 px-3.5 py-2.5 shadow-sm flex flex-wrap items-center justify-between gap-2 no-print">
         <div id="ot-palette" class="flex flex-wrap items-center gap-1.5"></div>
         <div class="flex items-center gap-1.5 ml-auto">
+          <button onclick="toggleTouchDragMode()" id="btn-touch-drag-ot" title="เปิดเพื่อใช้นิ้ว/Apple Pencil ลากแต้มเวรต่อเนื่องบน iPad"
+            class="px-2.5 py-1.5 rounded-lg border text-[11px] font-display font-semibold transition">
+            👆 ลากแต้ม: ปิด
+          </button>
           <div class="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-300 text-[11px]">
             <button onclick="setClickMode('ot','replace')" id="ot-mode-replace" class="px-2 py-1 rounded-md font-display font-semibold transition">แทนที่</button>
             <button onclick="setClickMode('ot','append')" id="ot-mode-append" class="px-2 py-1 rounded-md font-display font-semibold transition">ซ้อนโค้ด</button>
@@ -1234,6 +1245,7 @@
       otBrush: 'NP',
       regClickMode: 'replace',
       otClickMode: 'append',
+      touchDragMode: false,
       lastSaved: null,
       employees: [],
       monthlyEmployees: {},   // { 'YYYY-MM': ['emp_id_1', 'emp_id_2', ...] }
@@ -1459,9 +1471,9 @@
 
     function normalizeCode(c, keepHighContrast = false) {
       const codeStr = String(c?.code ?? '').trim().toUpperCase().replace(/['"\\<>]/g, '');
+      const def = DEFAULT_CODES.find(d => d.code === codeStr);
       const rawColor = String(c?.color ?? '').trim();
       const safeColor = /^[a-zA-Z0-9\s\-:\/\[\]#]+$/.test(rawColor) ? rawColor : (def ? def.color : COLOR_SWATCHES[0]);
-      const def = DEFAULT_CODES.find(d => d.code === codeStr);
       const validCats = ['regular', 'leave', 'ot'];
       const cat = validCats.includes(c?.cat) ? c.cat : (def ? def.cat : 'regular');
       return {
@@ -2211,6 +2223,24 @@
       updateClickModeButtons();
     }
 
+    function toggleTouchDragMode() {
+      state.touchDragMode = !state.touchDragMode;
+      updateTouchDragButtons();
+      showToast(state.touchDragMode ? 'เปิดโหมดลากแต้ม (ลากนิ้วผ่านช่องเพื่อแต้มต่อเนื่อง)' : 'ปิดโหมดลากแต้ม (กลับสู่โหมดเลื่อนตารางปกติ)');
+    }
+
+    function updateTouchDragButtons() {
+      document.body.classList.toggle('touch-drag-active', state.touchDragMode);
+      const cls = state.touchDragMode
+        ? 'px-2.5 py-1.5 rounded-lg border text-[11px] font-display font-bold bg-blue-700 text-white border-blue-800 shadow-sm transition'
+        : 'px-2.5 py-1.5 rounded-lg border text-[11px] font-display font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300 transition';
+      const label = state.touchDragMode ? '✍️ ลากแต้ม: เปิด' : '👆 ลากแต้ม: ปิด';
+      ['btn-touch-drag-reg', 'btn-touch-drag-ot'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.className = cls; el.textContent = label; }
+      });
+    }
+
     function updateClickModeButtons() {
       const active = 'px-2 py-1 rounded-md font-display font-semibold bg-slate-900 text-white shadow-sm';
       const inactive = 'px-2 py-1 rounded-md font-display font-medium text-slate-600 hover:text-slate-900';
@@ -2218,6 +2248,7 @@
       document.getElementById('reg-mode-append').className = state.regClickMode === 'append' ? active : inactive;
       document.getElementById('ot-mode-replace').className = state.otClickMode === 'replace' ? active : inactive;
       document.getElementById('ot-mode-append').className = state.otClickMode === 'append' ? active : inactive;
+      updateTouchDragButtons();
     }
 
     // =========================================================================
@@ -2326,6 +2357,17 @@
         touchMoved = true;
         return;
       }
+      if (state.touchDragMode) {
+        e.preventDefault();
+        lastTouchTime = Date.now();
+        pushUndo();
+        isDragging = true;
+        dragMode = mode;
+        dragVisited = new Set([`${empId}_${day}`]);
+        applyBrushToCell(mode, empId, day);
+        if (mode === 'regular') renderRegularTable(); else renderOtTable();
+        return;
+      }
       touchMoved = false;
       isLongPress = false;
       touchStartX = e.touches[0].clientX;
@@ -2341,6 +2383,16 @@
 
     function handleCellTouchMove(e) {
       if (!e.touches.length) return;
+      if (state.touchDragMode && isDragging) {
+        e.preventDefault();
+        const t = e.touches[0];
+        const el = document.elementFromPoint(t.clientX, t.clientY);
+        const td = el && el.closest('td[data-paint-mode]');
+        if (td && td.dataset.paintMode === dragMode) {
+          continueDragPaint(dragMode, td.dataset.empId, parseInt(td.dataset.day, 10));
+        }
+        return;
+      }
       if (Math.abs(e.touches[0].clientX - touchStartX) > 10 || Math.abs(e.touches[0].clientY - touchStartY) > 10) {
         touchMoved = true;
         clearTimeout(touchTimer); // กำลังปัดเลื่อนตาราง ยกเลิกการแต้ม/แตะค้าง
@@ -2351,11 +2403,27 @@
       clearTimeout(touchTimer);
       touchMoved = true;
       isLongPress = false;
+      if (isDragging) {
+        isDragging = false;
+        dragMode = null;
+        dragVisited.clear();
+        saveState();
+        renderAll();
+      }
     }
 
     function handleCellTouchEnd(e, mode, empId, day) {
       clearTimeout(touchTimer);
       lastTouchTime = Date.now();
+      if (state.touchDragMode && isDragging) {
+        e.preventDefault();
+        isDragging = false;
+        dragMode = null;
+        dragVisited.clear();
+        saveState();
+        renderAll();
+        return;
+      }
       if (isLongPress) {
         e.preventDefault();
         return;
@@ -2460,7 +2528,8 @@
           const diffDot = (state.compareMode && state.activeDataset === state.compareRight && isCellChanged(emp.id, d))
             ? `<span title="${escapeHtml(getDatasetMeta(state.compareLeft).short)}: ${escapeHtml(fmtCellLabel(getCell(emp.id, d, state.compareLeft)))} → ${escapeHtml(getDatasetMeta(state.compareRight).short)}: ${escapeHtml(fmtCellLabel(getCell(emp.id, d, state.compareRight)))}" class="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-violet-600 ring-1 ring-white"></span>`
             : '';
-          row += `<td onmousedown="startDragPaint(event,'regular','${emp.id}',${d})"
+          row += `<td data-paint-mode="regular" data-emp-id="${emp.id}" data-day="${d}"
+            onmousedown="startDragPaint(event,'regular','${emp.id}',${d})"
             onmouseenter="continueDragPaint('regular','${emp.id}',${d})"
             ontouchstart="handleCellTouchStart(event,'regular','${emp.id}',${d})"
             ontouchmove="handleCellTouchMove(event)"
@@ -2535,7 +2604,8 @@
           const diffDot = (state.compareMode && state.activeDataset === state.compareRight && isCellChanged(emp.id, d))
             ? `<span title="${escapeHtml(getDatasetMeta(state.compareLeft).short)}: ${escapeHtml(fmtCellLabel(getCell(emp.id, d, state.compareLeft)))} → ${escapeHtml(getDatasetMeta(state.compareRight).short)}: ${escapeHtml(fmtCellLabel(getCell(emp.id, d, state.compareRight)))}" class="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-violet-600 ring-1 ring-white"></span>`
             : '';
-          row += `<td onmousedown="startDragPaint(event,'ot','${emp.id}',${d})"
+         row += `<td data-paint-mode="ot" data-emp-id="${emp.id}" data-day="${d}"
+            onmousedown="startDragPaint(event,'ot','${emp.id}',${d})"
             onmouseenter="continueDragPaint('ot','${emp.id}',${d})"
             ontouchstart="handleCellTouchStart(event,'ot','${emp.id}',${d})"
             ontouchmove="handleCellTouchMove(event)"
@@ -3071,15 +3141,21 @@
         manualScenarios: manualExport,
         holidays: currentMonthOnly ? { [key]: state.holidays[key] || [] } : state.holidays
       };
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const fname = currentMonthOnly ? `hospital_shift_backup_${key}.json` : `hospital_shift_backup_${todayStr}.json`;
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = fname;
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast(`ดาวน์โหลด ${fname} เรียบร้อย`);
+      try {
+        const now = new Date();
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const fname = currentMonthOnly ? `hospital_shift_backup_${key}.json` : `hospital_shift_backup_${todayStr}.json`;
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = fname;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+        showToast(`ดาวน์โหลด ${fname} เรียบร้อย`);
+      } catch (e) {
+        console.error(e);
+        showToast('ส่งออกไฟล์สำรองไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+      }
     }
 
     function handleDragOver(e) { e.preventDefault(); document.getElementById('drop-zone').classList.add('border-blue-600', 'bg-blue-50'); }
@@ -3088,7 +3164,16 @@
     function handleFileSelect(e) { if (e.target.files.length) processImportFile(e.target.files[0]); e.target.value = ''; }
 
     function processImportFile(file) {
+      if (!file) return;
+      if (file.size > 20 * 1024 * 1024) {
+        clearImportPreview();
+        return showToast('ไฟล์มีขนาดใหญ่เกิน 20MB กรุณาตรวจสอบว่าเป็นไฟล์สำรอง .json');
+      }
       const reader = new FileReader();
+      reader.onerror = () => {
+        clearImportPreview();
+        showToast('เกิดข้อผิดพลาดในการอ่านไฟล์ กรุณาลองเลือกไฟล์ใหม่อีกครั้ง');
+      };
       reader.onload = (e) => {
         try {
           const parsed = JSON.parse(e.target.result);
@@ -3191,8 +3276,25 @@
 
     function executeImport(mode) {
       if (!pendingImportData) return;
+      if (mode === 'replace') {
+        return openConfirm(
+          'ยืนยันนำเข้าทับข้อมูลทั้งหมด',
+          'ข้อมูลพนักงาน โค้ดเวร และตารางเวรทุกเดือนในเครื่องปัจจุบันจะถูกลบทับทั้งหมด ต้องการดำเนินการต่อหรือไม่?',
+          () => performExecuteImport('replace')
+        );
+      }
+      performExecuteImport('merge');
+    }
+
+    function performExecuteImport(mode) {
+      if (!pendingImportData) return;
       const keepHC = document.getElementById('chk-keep-hc-colors').checked;
-      const importedCodes = pendingImportData.codes.map(c => normalizeCode(c, keepHC));
+      const importedCodes = pendingImportData.codes
+        .map(c => normalizeCode(c, keepHC))
+        .filter(c => c.code); // กันโค้ดว่างหลังกรองอักขระต้องห้าม
+      if (!importedCodes.length) {
+        return showToast('ไม่พบโค้ดเวรที่ใช้งานได้ในไฟล์นี้');
+      }
 
       if (mode === 'replace') {
         state.employees = pendingImportData.employees;
@@ -3211,7 +3313,11 @@
         const finalEmpIds = new Set(state.employees.map(e => e.id));
         Object.entries(pendingImportData.monthlyEmployees || {}).forEach(([mKey, ids]) => {
           if (Array.isArray(ids)) {
-            state.monthlyEmployees[mKey] = [...new Set(ids.filter(id => typeof id === 'string' && finalEmpIds.has(id)))];
+            const existing = Array.isArray(state.monthlyEmployees[mKey])
+              ? state.monthlyEmployees[mKey].filter(id => finalEmpIds.has(id))
+              : [];
+            const incoming = ids.filter(id => typeof id === 'string' && finalEmpIds.has(id));
+            state.monthlyEmployees[mKey] = [...new Set([...existing, ...incoming])];
           }
         });
 
@@ -3286,20 +3392,25 @@
     // 15. CSV EXPORTS (UTF-8 BOM)
     // =========================================================================
     function downloadCSV(filename, rows) {
-      const safeName = String(filename || 'export.csv').replace(/[\\/:*?"<>|]/g, '_');
-      const csvSafe = (v) => {
-        const s = String(v ?? '');
-        const neutralized = (/^[=@\t\r]/.test(s) || (/^[+-]/.test(s) && isNaN(Number(s)))) ? `'${s}` : s;
-        return `"${neutralized.replace(/"/g, '""')}"`;
-      };
-      const content = '\uFEFF' + rows.map(r => r.map(csvSafe).join(',')).join('\n');
-      const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = safeName;
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast(`ส่งออก ${safeName} เรียบร้อย`);
+      try {
+        const safeName = String(filename || 'export.csv').replace(/[\\/:*?"<>|]/g, '_');
+        const csvSafe = (v) => {
+          const s = String(v ?? '');
+          const neutralized = (/^[=@\t\r]/.test(s) || (/^[+-]/.test(s) && isNaN(Number(s)))) ? `'${s}` : s;
+          return `"${neutralized.replace(/"/g, '""')}"`;
+        };
+        const content = '\uFEFF' + rows.map(r => r.map(csvSafe).join(',')).join('\n');
+        const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = safeName;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+        showToast(`ส่งออก ${safeName} เรียบร้อย`);
+      } catch (e) {
+        console.error(e);
+        showToast('ส่งออกไฟล์ CSV ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+      }
     }
 
     function exportCurrentSummaryCSV() {
