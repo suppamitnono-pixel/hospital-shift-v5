@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hospital-shift-v5-offline-v5';
+const CACHE_NAME = 'hospital-shift-v5-offline-v6';
 
 const LOCAL_ASSETS = [
   './',
