@@ -379,6 +379,11 @@
                 <th class="py-2.5 px-2 text-center bg-indigo-100/80 text-indigo-900 font-bold">E+N</th>
                 <th class="py-2.5 px-2 text-center bg-slate-200/70 text-slate-900">รวมทำการ</th>
                 <th class="py-2.5 px-2 text-center text-slate-600">V/L/OFF</th>
+                <th class="py-2.5 px-2 text-center bg-lime-100/80 text-lime-900 font-bold" title="จำนวนวันลา V + L">V+L</th>
+                <th id="payroll-target-th" class="py-2 px-2 text-center bg-amber-100/80 text-amber-950 font-bold">
+                  <div class="leading-tight">รวม+V/L</div>
+                  <div id="payroll-target-sub" class="text-[9px] font-normal text-amber-800 leading-none mt-0.5">เป้า 0</div>
+                </th>
                 <th class="py-2.5 px-2 text-center bg-emerald-100/80 text-emerald-900 font-bold" title="วันบวกสะสมตั้งต้น (คงเหลือหลังบวกเพิ่มและหัก L เดือนนี้)">บวกสะสม</th>
                 <th class="py-2.5 px-2 text-center bg-orange-100/80 text-orange-900 font-bold">DP</th>
                 <th class="py-2.5 px-2 text-center bg-rose-100/80 text-rose-900 font-bold">EP+NP</th>
@@ -1600,6 +1605,30 @@
     function getDaysInMonth(y = state.year, m = state.month) {
       return new Date(y, m + 1, 0).getDate();
     }
+    function calcMonthWorkingDaysTarget(y = state.year, m = state.month) {
+      const safeY = Number.isInteger(y) ? y : state.year;
+      const safeM = (Number.isInteger(m) && m >= 0 && m <= 11) ? m : state.month;
+      const dim = getDaysInMonth(safeY, safeM);
+      const mKey = getMonthKey(safeY, safeM);
+      const rawHols = Array.isArray(state.holidays?.[mKey]) ? state.holidays[mKey] : [];
+      const holSet = new Set(rawHols.map(Number).filter(d => Number.isInteger(d) && d >= 1 && d <= dim));
+
+      let weekdays = 0, saturdays = 0, sundays = 0, holidays = 0;
+      for (let d = 1; d <= dim; d++) {
+        const dow = new Date(safeY, safeM, d).getDay();
+        if (holSet.has(d)) {
+          holidays++;
+        } else if (dow === 0) {
+          sundays++;
+        } else if (dow === 6) {
+          saturdays++;
+        } else {
+          weekdays++;
+        }
+      }
+      const target = safeNonNegNum(weekdays + (saturdays * 0.5));
+      return { target, weekdays, saturdays, sundays, holidays };
+    }
     function getCode(codeKey) {
       return state.codes.find(c => c.code === codeKey) || null;
     }
@@ -2492,6 +2521,10 @@
     function renderRegularTable() {
       const { byEmp, byDay, grand, dim } = computeMonthSummary();
       const monthEmps = getMonthEmployees();
+      const targetInfo = calcMonthWorkingDaysTarget(state.year, state.month);
+      const targetDays = targetInfo.target;
+
+      let matchCount = 0, underCount = 0, overCount = 0;
 
       document.getElementById('regular-thead').innerHTML = `
         <tr class="border-b border-slate-300 font-display">
@@ -2499,13 +2532,37 @@
           ${buildDayHeaderCells(dim)}
           <th class="sticky-top bg-blue-100 text-blue-900 border-l-2 border-slate-300 border-r border-slate-200 px-1.5 py-2 text-center min-w-[38px]">D</th>
           <th class="sticky-top bg-indigo-100 text-indigo-900 border-r border-slate-200 px-1.5 py-2 text-center min-w-[42px]">E+N</th>
-          <th class="sticky-top bg-slate-100 text-slate-900 border-r border-slate-200 px-1.5 py-2 text-center min-w-[44px]">รวม</th>
+          <th class="sticky-top bg-slate-100 text-slate-900 border-r border-slate-200 px-1.5 py-2 text-center min-w-[44px]" title="รวมเวรทำการ (D + E+N)">รวมเวร</th>
+          <th class="sticky-top bg-lime-100 text-lime-900 border-r border-slate-200 px-1.5 py-2 text-center min-w-[42px]" title="จำนวนวันลา V + L">V+L</th>
+          <th class="sticky-top bg-amber-100 text-amber-950 border-r border-slate-200 px-1.5 py-1.5 text-center min-w-[62px]" title="เป้าวันทำการเดือนนี้ = ${fmtCount(targetDays)} วัน (จ.-ศ. ${targetInfo.weekdays} + ส. ${targetInfo.saturdays}×0.5 | หยุดนักขัตฤกษ์ ${targetInfo.holidays} วัน)">
+            <div class="leading-tight">รวม+V/L</div>
+            <div class="text-[9px] font-normal text-amber-800 leading-none mt-0.5">เป้า ${fmtCount(targetDays)}</div>
+          </th>
           <th class="sticky-top bg-emerald-100/80 text-emerald-900 border-r border-slate-200 px-1.5 py-2 text-center min-w-[44px]">บวก(+)</th>
           <th class="sticky-corner-r bg-slate-100 text-slate-700 px-1.5 py-2 text-center min-w-[46px]">ชม.</th>
         </tr>`;
 
       document.getElementById('regular-tbody').innerHTML = monthEmps.map((emp, idx) => {
-        const s = byEmp[emp.id];
+        const s = byEmp[emp.id] || createEmptyMetrics();
+        const vlCount = safeNonNegNum(s.countV + s.countL);
+        const totalWithVL = safeNonNegNum(s.totalRegShifts + vlCount);
+        const rawDiff = Math.round((totalWithVL - targetDays) * 100) / 100;
+        const diff = Math.abs(rawDiff) < 0.001 ? 0 : rawDiff;
+
+        let targetCellCls = 'bg-emerald-100/80 text-emerald-900';
+        let diffSubHtml = '<div class="text-[8.5px] font-semibold text-emerald-700 leading-none">✓ ครบ</div>';
+        if (diff < 0) {
+          underCount++;
+          targetCellCls = 'bg-rose-100/85 text-rose-900';
+          diffSubHtml = `<div class="text-[8.5px] font-bold text-rose-700 leading-none">${fmtCount(diff)}</div>`;
+        } else if (diff > 0) {
+          overCount++;
+          targetCellCls = 'bg-amber-100/90 text-amber-950';
+          diffSubHtml = `<div class="text-[8.5px] font-bold text-amber-800 leading-none">+${fmtCount(diff)}</div>`;
+        } else {
+          matchCount++;
+        }
+
         let row = `<tr class="group hover:bg-blue-50/60 transition-colors">
           <td class="sticky-left bg-white group-hover:bg-blue-50 border-r-2 border-slate-300 px-2.5 py-1.5 whitespace-nowrap">
             <span class="text-[10px] text-slate-400 mr-1.5">${idx + 1}.</span>
@@ -2544,23 +2601,31 @@
           <td class="border-l-2 border-slate-300 border-r border-slate-200 px-1.5 text-center font-bold text-blue-900 bg-blue-50/30">${fmtCount(s.cntD)}</td>
           <td title="E=${fmtCount(s.subE)}, N=${fmtCount(s.subN)}" class="border-r border-slate-200 px-1.5 text-center font-bold text-indigo-900 bg-indigo-50/30">${fmtCount(s.cntEN)}</td>
           <td class="border-r border-slate-200 px-1.5 text-center font-bold text-slate-900">${fmtCount(s.totalRegShifts)}</td>
+          <td title="V=${fmtCount(s.countV)}, L=${fmtCount(s.countL)}" class="border-r border-slate-200 px-1.5 text-center font-bold text-lime-900 bg-lime-50/40">${fmtBlank(vlCount)}</td>
+          <td title="D(${fmtCount(s.cntD)}) + E+N(${fmtCount(s.cntEN)}) + V/L(${fmtCount(vlCount)}) = ${fmtCount(totalWithVL)} เทียบเป้า ${fmtCount(targetDays)} วัน" class="border-r border-slate-200 px-1 text-center font-bold ${targetCellCls}">
+            <div class="leading-tight">${fmtCount(totalWithVL)}</div>
+            ${diffSubHtml}
+          </td>
           <td class="border-r border-slate-200 px-1.5 text-center font-bold text-emerald-800 bg-emerald-50/30">${fmtBlank(s.countPlus)}</td>
           <td class="sticky-right bg-white group-hover:bg-blue-50 px-1.5 text-center font-semibold text-slate-700">${fmtCount(s.regHours)}</td>
         </tr>`;
         return row;
       }).join('');
 
+      const grandVL = safeNonNegNum(grand.countV + grand.countL);
+      const grandWithVL = safeNonNegNum(grand.totalRegShifts + grandVL);
       const fRows = [
-        { label: 'D (เวรเช้า)', fn: d => fmtBlank(byDay[d].cntD), sum: fmtCount(grand.cntD), cls: 'bg-blue-50 text-blue-900 font-bold' },
-        { label: 'E+N (บ่าย+ดึก)', fn: d => fmtBlank(byDay[d].cntEN), sum: fmtCount(grand.cntEN), cls: 'bg-indigo-50 text-indigo-900 font-bold' },
-        { label: 'วันบวก (+)', fn: d => fmtBlank(byDay[d].countPlus), sum: `${fmtCount(grand.countPlus)} วัน`, cls: 'bg-emerald-50 text-emerald-900 font-bold' },
-        { label: 'รวมทำการ / ชม.', fn: d => fmtBlank(byDay[d].totalRegShifts), sum: `${fmtCount(grand.totalRegShifts)} เวร (${fmtCount(grand.regHours)} ชม.)`, cls: 'bg-slate-100 text-slate-800 font-bold' }
+        { label: 'D (เวรเช้า)', fn: d => fmtBlank((byDay[d] || createEmptyMetrics()).cntD), sum: fmtCount(grand.cntD), cls: 'bg-blue-50 text-blue-900 font-bold' },
+        { label: 'E+N (บ่าย+ดึก)', fn: d => fmtBlank((byDay[d] || createEmptyMetrics()).cntEN), sum: fmtCount(grand.cntEN), cls: 'bg-indigo-50 text-indigo-900 font-bold' },
+        { label: 'ลา (V+L)', fn: d => { const dt = byDay[d] || createEmptyMetrics(); return fmtBlank(dt.countV + dt.countL); }, sum: `${fmtCount(grandVL)} วัน (รวมเวร+ลา ${fmtCount(grandWithVL)})`, cls: 'bg-lime-50 text-lime-900 font-bold' },
+        { label: 'วันบวก (+)', fn: d => fmtBlank((byDay[d] || createEmptyMetrics()).countPlus), sum: `${fmtCount(grand.countPlus)} วัน`, cls: 'bg-emerald-50 text-emerald-900 font-bold' },
+        { label: 'รวมทำการ / เป้า', fn: d => fmtBlank((byDay[d] || createEmptyMetrics()).totalRegShifts), sum: `ครบ ${matchCount} | ขาด ${underCount} | เกิน ${overCount} คน (เป้า ${fmtCount(targetDays)} วัน)`, cls: 'bg-slate-100 text-slate-800 font-bold' }
       ];
       document.getElementById('regular-tfoot').innerHTML = fRows.map(r => `
         <tr class="border-b border-slate-200 ${r.cls}">
           <td class="sticky-left border-r-2 border-slate-300 px-3 py-1.5 text-left font-display text-[11px] bg-inherit">${r.label}</td>
           ${Array.from({length:dim},(_,i)=>`<td class="border-r border-slate-200 py-1 text-center text-[10px]">${r.fn(i+1)}</td>`).join('')}
-          <td colspan="5" class="border-l-2 border-slate-300 px-2.5 py-1.5 text-right bg-inherit font-bold text-[11px]">${r.sum}</td>
+          <td colspan="7" class="border-l-2 border-slate-300 px-2.5 py-1.5 text-right bg-inherit font-bold text-[11px]">${r.sum}</td>
         </tr>`).join('');
     }
 
@@ -2779,16 +2844,49 @@
 
     function renderPayrollView({ byEmp, grand }) {
       const monthEmps = getMonthEmployees();
+      const targetInfo = typeof calcMonthWorkingDaysTarget === 'function'
+        ? calcMonthWorkingDaysTarget(state.year, state.month)
+        : { target: 0, weekdays: 0, saturdays: 0, holidays: 0 };
+      const targetDays = targetInfo.target;
+
+      const targetSubEl = document.getElementById('payroll-target-sub');
+      const targetThEl = document.getElementById('payroll-target-th');
+      if (targetSubEl) targetSubEl.textContent = `เป้า ${fmtCount(targetDays)}`;
+      if (targetThEl) {
+        targetThEl.title = `เป้าวันทำการเดือนนี้ = ${fmtCount(targetDays)} วัน (จ.-ศ. ${targetInfo.weekdays} + ส. ${targetInfo.saturdays}×0.5 | หยุดนักขัตฤกษ์ ${targetInfo.holidays} วัน)`;
+      }
+
       let totalPlusInit = 0;
       let totalPlusRem = 0;
+      let matchCount = 0, underCount = 0, overCount = 0;
 
       document.getElementById('payroll-tbody').innerHTML = monthEmps.map((emp, idx) => {
-        const s = byEmp[emp.id];
+        const s = byEmp[emp.id] || createEmptyMetrics();
         const rawPlusInit = Number(emp.plusDays);
         const plusInit = Number.isFinite(rawPlusInit) ? Math.round(rawPlusInit * 100) / 100 : 0;
         const plusRem = Math.round((plusInit + s.countPlus - s.countL) * 100) / 100;
         totalPlusInit += plusInit;
         totalPlusRem += plusRem;
+
+        const vlCount = safeNonNegNum(s.countV + s.countL);
+        const totalWithVL = safeNonNegNum(s.totalRegShifts + vlCount);
+        const rawDiff = Math.round((totalWithVL - targetDays) * 100) / 100;
+        const diff = Math.abs(rawDiff) < 0.001 ? 0 : rawDiff;
+
+        let targetCellCls = 'bg-emerald-100/80 text-emerald-900';
+        let diffSubHtml = '<div class="text-[9px] font-semibold text-emerald-700 leading-none">✓ ครบ</div>';
+        if (diff < 0) {
+          underCount++;
+          targetCellCls = 'bg-rose-100/85 text-rose-900';
+          diffSubHtml = `<div class="text-[9px] font-bold text-rose-700 leading-none">${fmtCount(diff)}</div>`;
+        } else if (diff > 0) {
+          overCount++;
+          targetCellCls = 'bg-amber-100/90 text-amber-950';
+          diffSubHtml = `<div class="text-[9px] font-bold text-amber-800 leading-none">+${fmtCount(diff)}</div>`;
+        } else {
+          matchCount++;
+        }
+
         return `<tr class="hover:bg-blue-50/60 transition-colors">
           <td class="py-2 px-2.5 text-center text-slate-400">${idx + 1}</td>
           <td class="py-2 px-3 font-display font-semibold text-slate-800">${escapeHtml(emp.name)}${emp.role ? `<span class="block text-[10px] font-normal text-slate-400">${escapeHtml(emp.role)}</span>` : ''}</td>
@@ -2796,6 +2894,11 @@
           <td title="E=${fmtCount(s.subE)}, N=${fmtCount(s.subN)}" class="py-2 px-2 text-center font-bold text-indigo-900 bg-indigo-50/30">${fmtCount(s.cntEN)}</td>
           <td class="py-2 px-2 text-center font-semibold text-slate-800">${fmtCount(s.totalRegShifts)}</td>
           <td class="py-2 px-2 text-center text-xs text-slate-500">${s.countV}/${s.countL}/${s.countOFF}</td>
+          <td title="V=${fmtCount(s.countV)}, L=${fmtCount(s.countL)}" class="py-2 px-2 text-center font-bold text-lime-900 bg-lime-50/40">${fmtBlank(vlCount)}</td>
+          <td title="D(${fmtCount(s.cntD)}) + E+N(${fmtCount(s.cntEN)}) + V/L(${fmtCount(vlCount)}) = ${fmtCount(totalWithVL)} เทียบเป้า ${fmtCount(targetDays)} วัน" class="py-1.5 px-2 text-center font-bold ${targetCellCls}">
+            <div class="leading-tight">${fmtCount(totalWithVL)}</div>
+            ${diffSubHtml}
+          </td>
           <td title="ตั้งต้น ${fmtCount(plusInit)} + ได้เพิ่ม ${fmtCount(s.countPlus)} - ใช้ L ${fmtCount(s.countL)} = คงเหลือ ${fmtCount(plusRem)}" class="py-2 px-2 text-center bg-emerald-50/40 whitespace-nowrap">
             <span class="font-bold text-emerald-900">${fmtCount(plusInit)}</span>
             ${s.countPlus > 0 ? `<span class="text-[10px] text-emerald-600 font-semibold">+${fmtCount(s.countPlus)}</span>` : ''}
@@ -2813,6 +2916,9 @@
         </tr>`;
       }).join('');
 
+      const grandVL = safeNonNegNum(grand.countV + grand.countL);
+      const grandWithVL = safeNonNegNum(grand.totalRegShifts + grandVL);
+
       document.getElementById('payroll-tfoot').innerHTML = `
         <tr>
           <td colspan="2" class="py-2.5 px-3 font-display">รวมทั้งแผนก (${monthEmps.length} คน)</td>
@@ -2820,6 +2926,11 @@
           <td class="py-2.5 px-2 text-center text-indigo-900 bg-indigo-100/70">${fmtCount(grand.cntEN)}</td>
           <td class="py-2.5 px-2 text-center">${fmtCount(grand.totalRegShifts)}</td>
           <td class="py-2.5 px-2 text-center text-xs">${grand.countV}/${grand.countL}/${grand.countOFF}</td>
+          <td class="py-2.5 px-2 text-center text-lime-900 bg-lime-100/70">${fmtCount(grandVL)}</td>
+          <td title="ครบ ${matchCount} | ขาด ${underCount} | เกิน ${overCount} คน" class="py-2 px-2 text-center text-amber-950 bg-amber-100/70">
+            <div class="leading-tight">${fmtCount(grandWithVL)}</div>
+            <div class="text-[9px] font-normal text-amber-900 leading-none mt-0.5">✓${matchCount} / -${underCount} / +${overCount}</div>
+          </td>
           <td class="py-2.5 px-2 text-center text-emerald-900 bg-emerald-100/70 whitespace-nowrap">${fmtCount(totalPlusInit)} <span class="text-[10px]">(${fmtCount(totalPlusRem)})</span></td>
           <td class="py-2.5 px-2 text-center text-orange-900 bg-orange-100/70">${fmtCount(grand.cntDP)}</td>
           <td class="py-2.5 px-2 text-center text-rose-900 bg-rose-100/70">${fmtCount(grand.cntEPNP)}</td>
@@ -3419,20 +3530,27 @@
       else exportMonthlyCombinedCSV();
     }
 
-    function exportMonthlyCombinedCSV() {
+function exportMonthlyCombinedCSV() {
       const { byEmp, byDay, grand, dim } = computeMonthSummary();
+      const targetDays = typeof calcMonthWorkingDaysTarget === 'function'
+        ? calcMonthWorkingDaysTarget(state.year, state.month).target
+        : 0;
       const head = ['รหัส','ชื่อ-นามสกุล','ตำแหน่ง'];
       for (let d = 1; d <= dim; d++) head.push(`วันที่ ${d}`);
-      head.push('D','E+N','บวก(+)','DP','EP+NP','รวมทำการ','รวมOT','ชม.ทำการ','ชม.OT','ชม.รวม','ค่าเวร(฿)','ค่าOT(฿)','รวมสุทธิ(฿)');
+      head.push('D','E+N','รวมทำการ','V+L','รวม+V/L','เป้าวันทำการ','ส่วนต่างเป้า','บวก(+)','DP','EP+NP','รวมOT','ชม.ทำการ','ชม.OT','ชม.รวม','ค่าเวร(฿)','ค่าOT(฿)','รวมสุทธิ(฿)');
       const rows = [head];
       getMonthEmployees().forEach(emp => {
-        const s = byEmp[emp.id];
+        const s = byEmp[emp.id] || createEmptyMetrics();
+        const vlCount = safeNonNegNum(s.countV + s.countL);
+        const totalWithVL = safeNonNegNum(s.totalRegShifts + vlCount);
+        const rawDiff = Math.round((totalWithVL - targetDays) * 100) / 100;
+        const diff = Math.abs(rawDiff) < 0.001 ? 0 : rawDiff;
         const r = [emp.code || '', emp.name, emp.role || ''];
         for (let d = 1; d <= dim; d++) {
           const c = getCell(emp.id, d);
           r.push([c.regular.join('/'), c.plus > 0 ? 'บวก:' + fmtCount(c.plus) : '', c.ot.length ? 'OT:' + c.ot.join('/') : ''].filter(Boolean).join(' + '));
         }
-        r.push(s.cntD, s.cntEN, s.countPlus, s.cntDP, s.cntEPNP, s.totalRegShifts, s.totalOtShifts, s.regHours, s.otHours, s.totalHours, s.shiftPay, s.otPay, s.totalPay);
+        r.push(s.cntD, s.cntEN, s.totalRegShifts, vlCount, totalWithVL, targetDays, diff, s.countPlus, s.cntDP, s.cntEPNP, s.totalOtShifts, s.regHours, s.otHours, s.totalHours, s.shiftPay, s.otPay, s.totalPay);
         rows.push(r);
       });
       const addFoot = (label, fn, sumVal) => {
@@ -3443,12 +3561,33 @@
       };
       addFoot('สรุป: D', d => byDay[d].cntD, grand.cntD);
       addFoot('สรุป: E+N', d => byDay[d].cntEN, grand.cntEN);
+      addFoot('สรุป: ลา (V+L)', d => safeNonNegNum(byDay[d].countV + byDay[d].countL), safeNonNegNum(grand.countV + grand.countL));
       addFoot('สรุป: DP', d => byDay[d].cntDP, grand.cntDP);
       addFoot('สรุป: EP+NP', d => byDay[d].cntEPNP, grand.cntEPNP);
       addFoot('สรุป: ชม.รวม', d => byDay[d].totalHours, grand.totalHours);
       addFoot('สรุป: ยอดสุทธิ(฿)', d => byDay[d].totalPay, grand.totalPay);
       addFoot('สรุป: วันบวก (+)', d => byDay[d].countPlus, grand.countPlus);
       downloadCSV(`ตารางเวรรพ_${THAI_MONTHS[state.month]}_${state.year+543}.csv`, rows);
+    }
+
+    function exportPayrollCSV() {
+      const { byEmp } = computeMonthSummary();
+      const targetDays = typeof calcMonthWorkingDaysTarget === 'function'
+        ? calcMonthWorkingDaysTarget(state.year, state.month).target
+        : 0;
+      const rows = [['ลำดับ','รหัส','ชื่อ-นามสกุล','ตำแหน่ง','D','E+N','รวมทำการ','V','L','OFF','V+L','รวม+V/L','เป้าวันทำการ','ส่วนต่างเป้า','วันบวกตั้งต้น','บวกเพิ่ม(+)','วันบวกคงเหลือ','DP','EP+NP','รวมOT','ชม.ทำการ','ชม.OT','ชม.รวม','ค่าเวร(฿)','ค่าOT(฿)','รวมสุทธิ(฿)']];
+      getMonthEmployees().forEach((emp, i) => {
+        const s = byEmp[emp.id] || createEmptyMetrics();
+        const rawPlusInit = Number(emp.plusDays);
+        const plusInit = Number.isFinite(rawPlusInit) ? Math.round(rawPlusInit * 100) / 100 : 0;
+        const plusRem = Math.round((plusInit + s.countPlus - s.countL) * 100) / 100;
+        const vlCount = safeNonNegNum(s.countV + s.countL);
+        const totalWithVL = safeNonNegNum(s.totalRegShifts + vlCount);
+        const rawDiff = Math.round((totalWithVL - targetDays) * 100) / 100;
+        const diff = Math.abs(rawDiff) < 0.001 ? 0 : rawDiff;
+        rows.push([i+1, emp.code||'', emp.name, emp.role||'', s.cntD, s.cntEN, s.totalRegShifts, s.countV, s.countL, s.countOFF, vlCount, totalWithVL, targetDays, diff, plusInit, s.countPlus, plusRem, s.cntDP, s.cntEPNP, s.totalOtShifts, s.regHours, s.otHours, s.totalHours, s.shiftPay, s.otPay, s.totalPay]);
+      });
+      downloadCSV(`สรุปค่าตอบแทนรายบุคคล_${THAI_MONTHS[state.month]}_${state.year+543}.csv`, rows);
     }
 
     function exportDailySummaryCSV() {
@@ -3459,19 +3598,6 @@
         rows.push([d, THAI_DAYS[new Date(state.year, state.month, d).getDay()], isHoliday(d)?'หยุด':'', dt.cntD, dt.cntEN, dt.totalRegShifts, dt.cntDP, dt.cntEPNP, dt.totalOtShifts, dt.regHours, dt.otHours, dt.totalHours, dt.shiftPay, dt.otPay, dt.totalPay]);
       }
       downloadCSV(`สรุปรายวัน_${THAI_MONTHS[state.month]}_${state.year+543}.csv`, rows);
-    }
-
-    function exportPayrollCSV() {
-      const { byEmp } = computeMonthSummary();
-      const rows = [['ลำดับ','รหัส','ชื่อ-นามสกุล','ตำแหน่ง','D','E+N','รวมทำการ','V','L','OFF','วันบวกตั้งต้น','บวกเพิ่ม(+)','วันบวกคงเหลือ','DP','EP+NP','รวมOT','ชม.ทำการ','ชม.OT','ชม.รวม','ค่าเวร(฿)','ค่าOT(฿)','รวมสุทธิ(฿)']];
-      getMonthEmployees().forEach((emp, i) => {
-        const s = byEmp[emp.id];
-        const rawPlusInit = Number(emp.plusDays);
-        const plusInit = Number.isFinite(rawPlusInit) ? Math.round(rawPlusInit * 100) / 100 : 0;
-        const plusRem = Math.round((plusInit + s.countPlus - s.countL) * 100) / 100;
-        rows.push([i+1, emp.code||'', emp.name, emp.role||'', s.cntD, s.cntEN, s.totalRegShifts, s.countV, s.countL, s.countOFF, plusInit, s.countPlus, plusRem, s.cntDP, s.cntEPNP, s.totalOtShifts, s.regHours, s.otHours, s.totalHours, s.shiftPay, s.otPay, s.totalPay]);
-      });
-      downloadCSV(`สรุปค่าตอบแทนรายบุคคล_${THAI_MONTHS[state.month]}_${state.year+543}.csv`, rows);
     }
 
     function exportComparisonCSV() {
